@@ -8,7 +8,7 @@ import { DEFAULT_COMPETITIONS, DEFAULT_SETTINGS, SCORE_REFRESH_INTERVAL_MS, STOR
 import { catDateKey, getDirectory, loadMatches } from "@/lib/espn";
 import type { AppSettings, Competition, DataState, Match } from "@/lib/types";
 import { parsePersistedView } from "@/lib/view-state";
-import { canStartRefresh, mergeMatchSnapshots, orderMatchesForDisplay } from "@/lib/refresh-coordination";
+import { canStartRefresh, mergeMatchSnapshots, orderMatchesForDisplay, readMatchCache, writeMatchCache } from "@/lib/refresh-coordination";
 
 function readView() {
   return parsePersistedView(localStorage.getItem(STORAGE.view)).dateKey || catDateKey(new Date());
@@ -36,7 +36,20 @@ export function useFootyScores() {
   const [directory, setDirectory] = useState<Competition[]>(DEFAULT_COMPETITIONS);
   const [directoryLoading, setDirectoryLoading] = useState(true);
   const [directoryError, setDirectoryError] = useState<string | null>(null);
-  const [data, setData] = useState<DataState>({ matches: [], isLoading: true, isRefreshing: false, error: null, lastUpdated: null });
+  const [data, setData] = useState<DataState>(() => {
+    try {
+      const cached = readMatchCache(localStorage.getItem(STORAGE.matchCache), dateKey, settings.selectedSlugs);
+      return {
+        matches: cached?.matches || [],
+        isLoading: !cached,
+        isRefreshing: Boolean(cached),
+        error: null,
+        lastUpdated: cached?.savedAt || null,
+      };
+    } catch {
+      return { matches: [], isLoading: true, isRefreshing: false, error: null, lastUpdated: null };
+    }
+  });
   const refreshRequestRef = useRef(0);
   const refreshInFlightRef = useRef(false);
 
@@ -73,6 +86,15 @@ export function useFootyScores() {
     return settings.selectedSlugs.map((slug) => map.get(slug) || DEFAULT_COMPETITIONS.find((competition) => competition.slug === slug)).filter(Boolean) as Competition[];
   }, [directory, settings.selectedSlugs]);
   const selectedSlugsKey = settings.selectedSlugs.join("|");
+
+  useEffect(() => {
+    try {
+      const cached = writeMatchCache(data.matches, dateKey, settings.selectedSlugs);
+      if (cached) localStorage.setItem(STORAGE.matchCache, cached);
+    } catch (error) {
+      console.warn("[scores] could not persist the last scoreboard", error);
+    }
+  }, [data.matches, dateKey, selectedSlugsKey]);
 
   const matchesRef = useRef<Match[]>([]);
   useEffect(() => {

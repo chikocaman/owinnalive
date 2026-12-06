@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canStartRefresh, mergeMatchSnapshots, mergePartialMatches, orderMatchesForDisplay } from "./refresh-coordination";
+import { canStartRefresh, mergeMatchSnapshots, mergePartialMatches, orderMatchesForDisplay, readMatchCache, writeMatchCache } from "./refresh-coordination";
 import type { Match } from "./types";
 
 function match(overrides: Partial<Match> = {}): Match {
@@ -81,6 +81,26 @@ describe("refresh coordination", () => {
     const outsideLeague = match({ id: "other", competition: { slug: "eng.1", name: "Premier League", region: "England" } });
 
     expect(mergeMatchSnapshots([outsideDate, outsideLeague], [], "20261206", ["malawi.super-league"])).toEqual([]);
+  });
+
+  it("restores cached Malawi scores and scorers only for the matching date and competition", () => {
+    const serialized = writeMatchCache(
+      [match(), match({ id: "other-league", competition: { slug: "eng.1", name: "Premier League", region: "England" } })],
+      "20261206",
+      ["malawi.super-league"],
+    );
+
+    expect(serialized).not.toBeNull();
+    expect(readMatchCache(serialized, "20261206", ["malawi.super-league"])).toMatchObject({
+      matches: [{ id: "m1", home: { score: 1 }, goals: [{ scorer: "Player" }] }],
+    });
+    expect(readMatchCache(serialized, "20261207", ["malawi.super-league"])).toBeNull();
+    expect(readMatchCache(serialized, "20261206", ["eng.1"])).toBeNull();
+  });
+
+  it("ignores invalid cached scoreboard data", () => {
+    expect(readMatchCache("{invalid", "20261206", ["malawi.super-league"])).toBeNull();
+    expect(readMatchCache(JSON.stringify({ dateKey: "20261206", savedAt: Date.now(), matches: [{}] }), "20261206", ["malawi.super-league"])).toBeNull();
   });
 
   it("keeps competition and kickoff order stable when source responses arrive in a different order", () => {

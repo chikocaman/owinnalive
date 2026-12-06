@@ -1,6 +1,49 @@
 import type { Match } from "./types";
 import { catDateKey } from "./espn";
 
+type MatchCacheSnapshot = {
+  dateKey: string;
+  savedAt: number;
+  matches: Match[];
+};
+
+function isCachedMatch(value: unknown): value is Match {
+  if (!value || typeof value !== "object") return false;
+  const match = value as Partial<Match>;
+  return (
+    typeof match.id === "string" &&
+    typeof match.date === "string" &&
+    typeof match.competition?.slug === "string" &&
+    typeof match.home?.name === "string" &&
+    typeof match.away?.name === "string" &&
+    typeof match.kickoff === "string" &&
+    Array.isArray(match.goals)
+  );
+}
+
+export function readMatchCache(raw: string | null, dateKey: string, selectedSlugs: string[]) {
+  if (!raw) return null;
+  try {
+    const snapshot = JSON.parse(raw) as Partial<MatchCacheSnapshot>;
+    if (
+      snapshot.dateKey !== dateKey ||
+      typeof snapshot.savedAt !== "number" ||
+      !Array.isArray(snapshot.matches) ||
+      !snapshot.matches.every(isCachedMatch)
+    ) return null;
+    const matches = mergeMatchSnapshots([], snapshot.matches, dateKey, selectedSlugs);
+    return matches.length ? { matches, savedAt: snapshot.savedAt } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeMatchCache(matches: Match[], dateKey: string, selectedSlugs: string[]) {
+  const scopedMatches = mergeMatchSnapshots([], matches, dateKey, selectedSlugs);
+  if (!scopedMatches.length) return null;
+  return JSON.stringify({ dateKey, savedAt: Date.now(), matches: scopedMatches } satisfies MatchCacheSnapshot);
+}
+
 export function canStartRefresh(inFlight: boolean): boolean {
   return !inFlight;
 }

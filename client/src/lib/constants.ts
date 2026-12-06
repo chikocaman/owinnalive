@@ -15,6 +15,7 @@ export const STORAGE = {
   settings: "footyscores-react.settings",
   directory: "footyscores-react.directory",
   view: "footyscores-react.view",
+  matchCache: "footyscores-react.match-cache",
 } as const;
 
 export const DIRECTORY_TTL_MS = 24 * 60 * 60 * 1000;
