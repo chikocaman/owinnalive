@@ -8,7 +8,7 @@ import { DEFAULT_COMPETITIONS, DEFAULT_SETTINGS, SCORE_REFRESH_INTERVAL_MS, STOR
 import { catDateKey, getDirectory, loadMatches } from "@/lib/espn";
 import type { AppSettings, Competition, DataState, Match } from "@/lib/types";
 import { parsePersistedView } from "@/lib/view-state";
-import { canStartRefresh, mergePartialMatches } from "@/lib/refresh-coordination";
+import { canStartRefresh, mergePartialMatches, orderMatchesForDisplay } from "@/lib/refresh-coordination";
 
 function readView() {
   return parsePersistedView(localStorage.getItem(STORAGE.view)).dateKey || catDateKey(new Date());
@@ -112,8 +112,7 @@ export function useFootyScores() {
             if (requestId !== refreshRequestRef.current || !partial.matches.length) return;
             setData((previous) => ({
               ...previous,
-              matches: mergePartialMatches(previous.matches, partial.matches),
-              isLoading: false,
+              matches: orderMatchesForDisplay(mergePartialMatches(previous.matches, partial.matches), settings.selectedSlugs),
               isRefreshing: true,
               error: null,
               lastUpdated: Date.now(),
@@ -126,7 +125,7 @@ export function useFootyScores() {
         if (requestId !== refreshRequestRef.current) return;
         window.clearTimeout(loadingWatchdog);
         setData((previous) => ({
-          matches: result.matches.length ? result.matches : previous.matches,
+          matches: result.matches.length ? orderMatchesForDisplay(result.matches, settings.selectedSlugs) : previous.matches,
           isLoading: false,
           isRefreshing: false,
           error: result.errors.length === selectedCompetitions.length || result.errors.includes("Score sources timed out")
