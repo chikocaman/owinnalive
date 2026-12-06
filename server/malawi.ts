@@ -2,7 +2,8 @@ import type { Express, Request, Response } from "express";
 
 const RESULTS_URL = "https://www.flashscore.com/football/malawi/super-league/results/";
 const FIXTURES_URL = "https://www.flashscore.com/football/malawi/super-league/fixtures/";
-const LIVE_URL = "https://www.flashscore.com/football/malawi/super-league/";
+const OVERVIEW_URL = "https://www.flashscore.com/football/malawi/super-league/";
+const LIVE_FEED_URL = "https://global.flashscore.ninja/401/x/feed/df_live_1_1";
 const EVENT_URL = "https://www.flashscore.com/1/x/feed/df_sui_1_";
 const MALAWI_OFFSET_MS = 2 * 60 * 60 * 1000;
 const CACHE_MS = 20_000;
@@ -13,6 +14,16 @@ const FLASH_HEADERS = {
   "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
   "x-fsign": "SW9D1eZo",
   Referer: "https://www.flashscore.com/",
+};
+const LIVE_FEED_HEADERS = {
+  ...FLASH_HEADERS,
+  Accept: "text/plain,*/*;q=0.9",
+  "Accept-Language": "en-US,en;q=0.9",
+  Origin: "https://www.flashscore.com",
+  "x-geoip": "1",
+  "x-referer": "www.flashscore.com",
+  "Cache-Control": "no-cache, no-store, max-age=0",
+  Pragma: "no-cache",
 };
 
 type FeedFields = Record<string, string>;
@@ -108,11 +119,11 @@ const eventsCache = new Map<string, { expiresAt: number; data: MalawiGoal[] }>()
 const EVENTS_CACHE_MS = 15_000;
 export const MALAWI_EVENTS_CACHE_SECONDS = EVENTS_CACHE_MS / 1000;
 
-async function fetchText(url: string) {
+async function fetchText(url: string, headers = FLASH_HEADERS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const response = await fetch(url, { headers: FLASH_HEADERS, signal: controller.signal });
+    const response = await fetch(url, { headers, signal: controller.signal });
     if (!response.ok) throw new Error(`Malawi source returned ${response.status}`);
     return await response.text();
   } finally {
@@ -122,9 +133,22 @@ async function fetchText(url: string) {
 
 export async function loadMalawiScoreboard() {
   if (scoreboardCache && scoreboardCache.expiresAt > Date.now()) return scoreboardCache.data;
-  const [results, fixtures, live] = await Promise.all([fetchText(RESULTS_URL), fetchText(FIXTURES_URL), fetchText(LIVE_URL)]);
+  const [results, fixtures, overview, liveFeed] = await Promise.all([
+    fetchText(RESULTS_URL),
+    fetchText(FIXTURES_URL),
+    fetchText(OVERVIEW_URL),
+    fetchText(LIVE_FEED_URL, LIVE_FEED_HEADERS).catch((error: unknown) => {
+      console.warn("[malawi] live feed unavailable", error);
+      return "";
+    }),
+  ]);
   const unique = new Map<string, MalawiMatch>();
-  [...parseMalawiMatchRecords(results), ...parseMalawiMatchRecords(fixtures), ...parseMalawiMatchRecords(live)].forEach((match) => {
+  [
+    ...parseMalawiMatchRecords(results),
+    ...parseMalawiMatchRecords(fixtures),
+    ...parseMalawiMatchRecords(overview),
+    ...parseMalawiMatchRecords(liveFeed),
+  ].forEach((match) => {
     const existing = unique.get(match.id);
     if (!existing || match.status === "live" || match.status === "finished") unique.set(match.id, match);
   });

@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { canStartRefresh, mergePartialMatches, orderMatchesForDisplay } from "./refresh-coordination";
+import { canStartRefresh, mergeMatchSnapshots, mergePartialMatches, orderMatchesForDisplay } from "./refresh-coordination";
+import type { Match } from "./types";
+
+function match(overrides: Partial<Match> = {}): Match {
+  return {
+    id: "m1",
+    competition: { slug: "malawi.super-league", name: "Malawi Super League", region: "Malawi" },
+    date: "2026-12-06",
+    home: { name: "Ekhaya", shortName: "Ekhaya", score: 1 },
+    away: { name: "Wanderers", shortName: "Wanderers", score: 0 },
+    status: "live",
+    rawState: "in",
+    statusDetail: "Live",
+    shortDetail: "55'",
+    kickoff: "15:00",
+    clock: "55'",
+    goals: [{ id: "g1", minute: "42", scorer: "Player", side: "home", type: "goal" }],
+    isOvertime: false,
+    ...overrides,
+  };
+}
 
 describe("refresh coordination", () => {
   it("allows the first refresh", () => {
@@ -18,6 +38,49 @@ describe("refresh coordination", () => {
       { id: "eng-match", score: "2-0" },
       { id: "esp-match", score: "0-0" },
     ]);
+  });
+
+  it("retains same-day matches omitted by the completed refresh", () => {
+    const visible = [match(), match({ id: "m2", status: "upcoming", home: { name: "Chitipa", shortName: "Chitipa", score: null } })];
+    const refreshed = mergeMatchSnapshots(
+      visible,
+      [match({ home: { name: "Ekhaya", shortName: "Ekhaya", score: 2 } })],
+      "20261206",
+      ["malawi.super-league"],
+    );
+
+    expect(refreshed).toHaveLength(2);
+    expect(refreshed.find((item) => item.id === "m1")?.home.score).toBe(2);
+    expect(refreshed.find((item) => item.id === "m2")).toBeDefined();
+  });
+
+  it("does not regress a live match to upcoming or clear its scores and scorers", () => {
+    const live = match();
+    const stale = match({
+      status: "upcoming",
+      rawState: "scheduled",
+      statusDetail: "Scheduled",
+      shortDetail: "15:00",
+      clock: undefined,
+      home: { name: "Ekhaya", shortName: "Ekhaya", score: null },
+      away: { name: "Wanderers", shortName: "Wanderers", score: null },
+      goals: [],
+    });
+
+    expect(mergeMatchSnapshots([live], [stale], "20261206", ["malawi.super-league"])[0]).toMatchObject({
+      status: "live",
+      home: { score: 1 },
+      away: { score: 0 },
+      goals: live.goals,
+      clock: "55'",
+    });
+  });
+
+  it("keeps matches scoped to the active date and selected leagues", () => {
+    const outsideDate = match({ id: "old", date: "2026-12-05" });
+    const outsideLeague = match({ id: "other", competition: { slug: "eng.1", name: "Premier League", region: "England" } });
+
+    expect(mergeMatchSnapshots([outsideDate, outsideLeague], [], "20261206", ["malawi.super-league"])).toEqual([]);
   });
 
   it("keeps competition and kickoff order stable when source responses arrive in a different order", () => {
