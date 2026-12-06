@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadMatches } from "./espn";
+import { DEFAULT_COMPETITIONS } from "./constants";
 import { MALAWI_COMPETITION } from "./malawi";
 import type { Competition } from "./types";
 
@@ -125,6 +126,8 @@ describe("scorer and Malawi score loading", () => {
   it("emits today's Malawi fixtures before slower full-scoreboard sources finish", async () => {
     const dateKey = (await import("./espn")).catDateKey(new Date());
     const kickoff = Math.floor(Date.now() / 1000);
+    let fullScoreboardFinished = false;
+    let malawiLoadedBeforeFullScoreboard = false;
     global.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/malawi/today") return jsonResponse({ matches: [{
@@ -132,18 +135,26 @@ describe("scorer and Malawi score loading", () => {
         home: "Dedza Dynamos", away: "MAFCO", homeScore: 2, awayScore: 1, status: "live",
       }] });
       if (url === "/api/malawi/scoreboard") {
-        await new Promise((resolve) => setTimeout(resolve, 40));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        fullScoreboardFinished = true;
         return jsonResponse({ matches: [] });
       }
       if (url.startsWith("/api/malawi/events/")) return jsonResponse({ events: [] });
-      if (url.includes("/summary?")) throw new Error(`Unexpected summary request: ${url}`);
+      if (url.startsWith("/api/espn/")) return jsonResponse({ events: [] });
       throw new Error(`Unexpected request: ${url}`);
     }) as unknown as typeof fetch;
 
     const partials: Array<{ matches: Array<{ id: string; status: string }> }> = [];
-    await loadMatches([MALAWI_COMPETITION], dateKey, [], (partial) => partials.push(partial));
+    await loadMatches(DEFAULT_COMPETITIONS, dateKey, [], (partial) => {
+      partials.push(partial);
+      if (partial.matches.some((match) => match.id === "malawi-A1b2C3d4") && !fullScoreboardFinished) {
+        malawiLoadedBeforeFullScoreboard = true;
+      }
+    });
 
-    expect(partials[0]?.matches).toEqual(expect.arrayContaining([
+    expect(partials.some((partial) => partial.matches.some((match) => match.id === "malawi-A1b2C3d4"))).toBe(true);
+    expect(malawiLoadedBeforeFullScoreboard).toBe(true);
+    expect(partials.find((partial) => partial.matches.some((match) => match.id === "malawi-A1b2C3d4"))?.matches).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "malawi-A1b2C3d4", status: "live" }),
     ]));
   });

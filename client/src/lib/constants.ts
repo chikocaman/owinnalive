@@ -49,6 +49,7 @@ export const DEFAULT_COMPETITIONS: Competition[] = [
   { slug: "ita.1", name: "Serie A", region: "Italy" },
   { slug: "fra.1", name: "Ligue 1", region: "France" },
   { slug: "uefa.champions", name: "UEFA Champions League", region: "UEFA" },
+  { slug: "malawi.super-league", name: "Malawi Super League", region: "Malawi" },
 ];
 
 export const POPULAR_SLUGS = [
