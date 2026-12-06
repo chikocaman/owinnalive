@@ -51,6 +51,7 @@ describe("MatchLedger initial loading", () => {
         filter="all"
         query=""
         isLoading
+        isRefreshing
         error={null}
         onRefresh={() => undefined}
         onClearFilters={() => undefined}
@@ -61,6 +62,7 @@ describe("MatchLedger initial loading", () => {
 
     expect(screen.getByText("Ekhaya")).toBeTruthy();
     expect(screen.getByRole("status", { name: "Live match" })).toBeTruthy();
+    expect(screen.getByText("Loading remaining scores and Malawi live fixtures")).toBeTruthy();
     expect(screen.queryByText("Loading the matchdesk")).toBeNull();
   });
 });

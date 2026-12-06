@@ -1,5 +1,12 @@
 import type { Config, Context } from "@netlify/functions";
-import { loadMalawiEvents, loadMalawiScoreboard, MALAWI_EVENTS_CACHE_SECONDS, MALAWI_SCOREBOARD_CACHE_SECONDS } from "../../server/malawi";
+import {
+  loadMalawiEvents,
+  loadMalawiScoreboard,
+  loadMalawiTodayScoreboard,
+  MALAWI_EVENTS_CACHE_SECONDS,
+  MALAWI_SCOREBOARD_CACHE_SECONDS,
+  MALAWI_TODAY_CACHE_SECONDS,
+} from "../../server/malawi";
 
 function json(body: unknown, status: number, durableTtlSeconds?: number) {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -17,6 +24,16 @@ function json(body: unknown, status: number, durableTtlSeconds?: number) {
 
 export default async (req: Request, _context: Context) => {
   const url = new URL(req.url);
+
+  if (url.pathname === "/api/malawi/today") {
+    try {
+      const matches = await loadMalawiTodayScoreboard();
+      return json({ source: "flashscore-malawi-super-league", fetchedAt: Date.now(), matches }, 200, MALAWI_TODAY_CACHE_SECONDS);
+    } catch (error) {
+      console.error("[malawi] today scoreboard failed", error);
+      return json({ error: "Malawi live fixtures are temporarily unavailable" }, 502);
+    }
+  }
 
   if (url.pathname === "/api/malawi/scoreboard") {
     try {
@@ -44,5 +61,5 @@ export default async (req: Request, _context: Context) => {
 };
 
 export const config: Config = {
-  path: ["/api/malawi/scoreboard", "/api/malawi/events/*"],
+  path: ["/api/malawi/today", "/api/malawi/scoreboard", "/api/malawi/events/*"],
 };

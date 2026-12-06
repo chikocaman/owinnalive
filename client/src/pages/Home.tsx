@@ -144,7 +144,7 @@ export default function Home() {
             {/* DateNavigator is the canonical date filter; advanced filters refine this selected matchday. */}
             <DateNavigator value={scoreDesk.dateKey} onChange={scoreDesk.setDateKey} compact />
           </div>
-          <MatchLedger matches={scoreDesk.data.matches} settings={scoreDesk.settings} filter={filter} query={query} isLoading={scoreDesk.data.isLoading} error={scoreDesk.data.error} onRefresh={() => void scoreDesk.refresh(true)} onClearFilters={() => { setFilter("all"); setQuery(""); setAdvancedFilters(DEFAULT_MATCH_FILTERS); }} onResetMatchday={() => scoreDesk.setDateKey(catDateKey(new Date()))} highlightMatchId={highlightMatchId} highlightCompetitionSlug={highlightCompetitionSlug} filters={advancedFilters} onPreview={setPreviewMatch} />
+          <MatchLedger matches={scoreDesk.data.matches} settings={scoreDesk.settings} filter={filter} query={query} isLoading={scoreDesk.data.isLoading} isRefreshing={scoreDesk.data.isRefreshing} error={scoreDesk.data.error} onRefresh={() => void scoreDesk.refresh(true)} onClearFilters={() => { setFilter("all"); setQuery(""); setAdvancedFilters(DEFAULT_MATCH_FILTERS); }} onResetMatchday={() => scoreDesk.setDateKey(catDateKey(new Date()))} highlightMatchId={highlightMatchId} highlightCompetitionSlug={highlightCompetitionSlug} filters={advancedFilters} onPreview={setPreviewMatch} />
         </section>
       </div>
 

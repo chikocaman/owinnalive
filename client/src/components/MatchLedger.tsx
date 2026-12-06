@@ -18,6 +18,7 @@ interface MatchLedgerProps {
   filter: FilterKey;
   query: string;
   isLoading: boolean;
+  isRefreshing?: boolean;
   error: string | null;
   onRefresh: () => void;
   onClearFilters: () => void;
@@ -32,7 +33,7 @@ export function filterVisibleMatches(matches: Match[], filter: FilterKey, query:
   return filterMatches(matches, filter, query, filters);
 }
 
-export function MatchLedger({ matches, settings, filter, query, isLoading, error, onRefresh, onClearFilters, onResetMatchday, highlightMatchId = null, highlightCompetitionSlug = null, filters = DEFAULT_MATCH_FILTERS, onPreview }: MatchLedgerProps) {
+export function MatchLedger({ matches, settings, filter, query, isLoading, isRefreshing = false, error, onRefresh, onClearFilters, onResetMatchday, highlightMatchId = null, highlightCompetitionSlug = null, filters = DEFAULT_MATCH_FILTERS, onPreview }: MatchLedgerProps) {
   const [loadingExpired, setLoadingExpired] = useState(false);
   useEffect(() => {
     if (!isLoading) {
@@ -50,7 +51,7 @@ export function MatchLedger({ matches, settings, filter, query, isLoading, error
   }, {}), [visible]);
 
   if (isLoading && !loadingExpired && !visible.length) {
-    return <div className="ledger"><div className="ledger-loading-label"><RefreshCw size={15} className="spin" /> Loading the matchdesk</div><section className="competition-section"><div className="competition-section__head skeleton-heading" /> <div className="match-grid">{Array.from({ length: 4 }, (_, index) => <MatchCardSkeleton key={index} />)}</div></section></div>;
+    return <div className="ledger"><div className="ledger-loading-label" role="status"><RefreshCw size={15} className="spin" /> Loading Malawi fixtures and the matchdesk</div><section className="competition-section"><div className="competition-section__head skeleton-heading" /> <div className="match-grid">{Array.from({ length: 4 }, (_, index) => <MatchCardSkeleton key={index} />)}</div></section></div>;
   }
 
   if (!visible.length) {
@@ -71,6 +72,7 @@ export function MatchLedger({ matches, settings, filter, query, isLoading, error
 
   return (
     <div className="ledger">
+      {(isLoading || isRefreshing) && <div className="ledger-loading-label" role="status"><RefreshCw size={15} className="spin" /> Loading remaining scores and Malawi live fixtures</div>}
       {Object.values(groups).map((competitionMatches) => {
         const competition = competitionMatches[0].competition;
         return (

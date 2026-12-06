@@ -121,4 +121,30 @@ describe("scorer and Malawi score loading", () => {
       provenance: { scoreboard: "malawi-live", summary: "malawi-live" },
     });
   });
+
+  it("emits today's Malawi fixtures before slower full-scoreboard sources finish", async () => {
+    const dateKey = (await import("./espn")).catDateKey(new Date());
+    const kickoff = Math.floor(Date.now() / 1000);
+    global.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/malawi/today") return jsonResponse({ matches: [{
+        id: "A1b2C3d4", kickoff: kickoff * 1000, date: dateKey, time: "15:00", round: "Round 20",
+        home: "Dedza Dynamos", away: "MAFCO", homeScore: 2, awayScore: 1, status: "live",
+      }] });
+      if (url === "/api/malawi/scoreboard") {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return jsonResponse({ matches: [] });
+      }
+      if (url.startsWith("/api/malawi/events/")) return jsonResponse({ events: [] });
+      if (url.includes("/summary?")) throw new Error(`Unexpected summary request: ${url}`);
+      throw new Error(`Unexpected request: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const partials: Array<{ matches: Array<{ id: string; status: string }> }> = [];
+    await loadMatches([MALAWI_COMPETITION], dateKey, [], (partial) => partials.push(partial));
+
+    expect(partials[0]?.matches).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "malawi-A1b2C3d4", status: "live" }),
+    ]));
+  });
 });

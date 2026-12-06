@@ -14,7 +14,7 @@ import {
 import type { Competition, Goal, Match, MatchStatus, Team } from "./types";
 import { FALLBACK_COMPETITIONS } from "./fallback-competitions";
 import { curatedEspnCompetitionLogo, officialCompetitionLogo } from "./official-competition-logos";
-import { fetchMalawiGoals, fetchMalawiMatches, MALAWI_COMPETITION, MALAWI_SLUG } from "./malawi";
+import { fetchMalawiGoals, fetchMalawiMatches, fetchMalawiTodayMatches, MALAWI_COMPETITION, MALAWI_SLUG } from "./malawi";
 
 type UnknownRecord = Record<string, any>;
 
@@ -558,9 +558,23 @@ export async function loadMatches(competitions: Competition[], dateKey: string, 
   const espnCompetitions = competitions.filter((competition) => competition.slug !== MALAWI_SLUG);
   const rawMatches: UnknownRecord[] = [];
   const normalizedById = new Map<string, Match>();
-  const malawiMatches: Match[] = [];
+  const malawiMatchesById = new Map<string, Match>();
   const errors: string[] = [];
   const emitPartial = () => onPartial?.({ matches: Array.from(normalizedById.values()), errors: [...errors] });
+  const addMalawiMatch = (match: Match) => {
+    const previous = malawiMatchesById.get(match.id);
+    const statusPriority = (status: Match["status"]) => status === "upcoming" ? 0 : status === "live" ? 1 : status === "finished" ? 2 : 3;
+    const preferred = previous && statusPriority(previous.status) > statusPriority(match.status) ? previous : match;
+    const other = preferred === match ? previous : match;
+    const merged = other ? {
+      ...preferred,
+      home: { ...preferred.home, score: preferred.home.score ?? other.home.score },
+      away: { ...preferred.away, score: preferred.away.score ?? other.away.score },
+      goals: preferred.goals.length ? preferred.goals : other.goals,
+    } : preferred;
+    malawiMatchesById.set(match.id, merged);
+    normalizedById.set(match.id, merged);
+  };
   const loadEspnCompetition = async (competition: Competition) => {
     try {
       const dateKeys = [offsetDateKey(dateKey, -1), dateKey];
@@ -582,14 +596,24 @@ export async function loadMatches(competitions: Competition[], dateKey: string, 
     if (!malawiCompetitions.length) return;
     try {
       const matches = await fetchMalawiMatches(dateKey);
-      malawiMatches.push(...matches);
-      matches.forEach((match) => normalizedById.set(match.id, match));
+      matches.forEach(addMalawiMatch);
     } catch (error) {
       errors.push(error instanceof Error ? `Malawi Super League: ${error.message}` : "Malawi Super League could not be loaded.");
     }
     emitPartial();
   };
+  const loadMalawiToday = async () => {
+    if (!malawiCompetitions.length || dateKey !== catDateKey(new Date())) return;
+    try {
+      const matches = await fetchMalawiTodayMatches(dateKey);
+      matches.forEach(addMalawiMatch);
+      emitPartial();
+    } catch (error) {
+      console.warn("[malawi] fast live fixtures unavailable; waiting for the full scoreboard", error);
+    }
+  };
   await Promise.all([
+    loadMalawiToday(),
     loadMalawi(),
     ...espnCompetitions.map(loadEspnCompetition),
   ]);
@@ -602,12 +626,12 @@ export async function loadMatches(competitions: Competition[], dateKey: string, 
       emitPartial();
     },
   );
-  const enrichedMalawi = await Promise.all(malawiMatches.map(async (match) => {
+  const enrichedMalawi = await Promise.all(Array.from(malawiMatchesById.values()).map(async (match) => {
     if (match.status !== "live" && match.status !== "finished") return match;
     const previous = previousById.get(match.id);
     if (alreadyFullyEnriched(previous, match)) {
       const reusedMatch = { ...match, goals: previous!.goals, provenance: previous!.provenance };
-      normalizedById.set(match.id, reusedMatch);
+      addMalawiMatch(reusedMatch);
       emitPartial();
       return reusedMatch;
     }
@@ -623,7 +647,7 @@ export async function loadMatches(competitions: Competition[], dateKey: string, 
           fetchedAt: Date.now(),
         },
       };
-      normalizedById.set(match.id, enrichedMatch);
+      addMalawiMatch(enrichedMatch);
       emitPartial();
       return enrichedMatch;
     } catch {

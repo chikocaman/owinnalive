@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadMalawiScoreboard, parseMalawiGoalEvents, parseMalawiMatchRecords } from "./malawi";
+import { loadMalawiScoreboard, loadMalawiTodayScoreboard, parseMalawiGoalEvents, parseMalawiMatchRecords } from "./malawi";
 
 const originalFetch = global.fetch;
 let mockedNow = Date.now();
@@ -15,15 +15,14 @@ afterEach(() => {
 });
 
 describe("Malawi Super League source parser", () => {
-  it("includes live-only fixtures from the live feed and prefers their live status", async () => {
+  it("includes tournament-feed fixtures and prefers their live or postponed status", async () => {
     const feeds: Record<string, string> = {
       "https://www.flashscore.com/football/malawi/super-league/results/": "",
       "https://www.flashscore.com/football/malawi/super-league/fixtures/":
         "AA÷WEhySrKs¬AD÷1796562000¬AB÷1¬CX÷Chitipa United¬AF÷Red Lions¬AG÷¬AH÷¬ER÷Round 20",
-      "https://www.flashscore.com/football/malawi/super-league/":
-        "",
-      "https://global.flashscore.ninja/401/x/feed/df_live_1_1":
-        "AA÷WEhySrKs¬AD÷1796562000¬AB÷2¬CX÷Chitipa United¬AF÷Red Lions¬AG÷1¬AH÷0¬ER÷Round 20~AA÷vudqQMlf¬AD÷1796562000¬AB÷2¬CX÷Ekhaya¬AF÷Mighty Wanderers¬AG÷0¬AH÷0¬ER÷Round 20",
+      "https://www.flashscore.com/football/malawi/super-league/": "",
+      "https://global.flashscore.ninja/2/x/feed/t_1_120_8S59QGY1_2_en_1":
+        "AA÷WEhySrKs¬AD÷1796562000¬AC÷4¬AB÷1¬CX÷Chitipa United¬AF÷Red Lions¬AG÷¬AH÷¬ER÷Round 20~AA÷vudqQMlf¬AD÷1796562000¬AC÷2¬AB÷1¬CX÷Ekhaya¬AF÷Mighty Wanderers¬AG÷0¬AH÷0¬ER÷Round 20",
     };
     global.fetch = vi.fn(async (input: RequestInfo | URL) =>
       new Response(feeds[String(input)] || "", { status: 200 }),
@@ -32,7 +31,7 @@ describe("Malawi Super League source parser", () => {
     const matches = await loadMalawiScoreboard();
 
     expect(matches).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: "WEhySrKs", status: "live", homeScore: 1, awayScore: 0 }),
+      expect.objectContaining({ id: "WEhySrKs", status: "postponed" }),
       expect.objectContaining({ id: "vudqQMlf", status: "live" }),
     ]));
     expect(global.fetch).toHaveBeenCalledTimes(4);
@@ -46,7 +45,7 @@ describe("Malawi Super League source parser", () => {
       "https://www.flashscore.com/football/malawi/super-league/": "",
     };
     global.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === "https://global.flashscore.ninja/401/x/feed/df_live_1_1") {
+      if (String(input) === "https://global.flashscore.ninja/2/x/feed/t_1_120_8S59QGY1_2_en_1") {
         return new Response("", { status: 503 });
       }
       return new Response(feeds[String(input)] || "", { status: 200 });
@@ -56,20 +55,43 @@ describe("Malawi Super League source parser", () => {
     const matches = await loadMalawiScoreboard();
 
     expect(matches).toEqual([expect.objectContaining({ id: "WEhySrKs", status: "scheduled" })]);
-    expect(warn).toHaveBeenCalledWith("[malawi] live feed unavailable", expect.any(Error));
+    expect(warn).toHaveBeenCalledWith("[malawi] tournament feed unavailable", expect.any(Error));
   });
 
-  it("normalizes scheduled, live, and finished match records without inventing fixtures", () => {
+  it("normalizes scheduled, live, finished, and postponed records without inventing fixtures", () => {
     const feed = [
       "AA÷A1b2C3d4¬AD÷1780000000¬AB÷1¬CX÷Big Bullets¬AF÷Silver Strikers¬AG÷¬AH÷¬ER÷Round 1",
-      "AA÷E5f6G7h8¬AD÷1780003600¬AB÷2¬CX÷Mighty Wanderers¬AF÷Kamuzu Barracks¬AG÷1¬AH÷0¬ER÷Round 1",
-      "AA÷I9j0K1l2¬AD÷1779990000¬AB÷3¬CX÷Nyasa Big Bullets¬AF÷Karonga United¬AG÷2¬AH÷1¬ER÷Round 1",
+      "AA÷E5f6G7h8¬AD÷1780003600¬AC÷2¬AB÷1¬CX÷Mighty Wanderers¬AF÷Kamuzu Barracks¬AG÷1¬AH÷0¬ER÷Round 1",
+      "AA÷I9j0K1l2¬AD÷1779990000¬AC÷3¬AB÷1¬CX÷Nyasa Big Bullets¬AF÷Karonga United¬AG÷2¬AH÷1¬ER÷Round 1",
+      "AA÷M3n4O5p6¬AD÷1780000000¬AC÷4¬AB÷1¬CX÷Chitipa United¬AF÷Red Lions¬AG÷¬AH÷¬ER÷Round 1",
     ].join("~");
     const matches = parseMalawiMatchRecords(feed);
-    expect(matches).toHaveLength(3);
-    expect(matches.map((match) => match.status)).toEqual(["scheduled", "live", "finished"]);
+    expect(matches).toHaveLength(4);
+    expect(matches.map((match) => match.status)).toEqual(["scheduled", "live", "finished", "postponed"]);
     expect(matches[0].homeScore).toBeNull();
     expect(matches[1].homeScore).toBe(1);
+  });
+
+  it("returns only current CAT-date fixtures from the fast tournament feed", async () => {
+    const today = new Date(mockedNow + 2 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const todayKickoff = Math.floor(mockedNow / 1000);
+    const yesterdayKickoff = todayKickoff - 24 * 60 * 60;
+    const tournamentFeed = [
+      `AA÷A1b2C3d4¬AD÷${todayKickoff}¬AC÷2¬CX÷Dedza Dynamos¬AF÷MAFCO¬AG÷2¬AH÷1¬ER÷Round 20`,
+      `AA÷E5f6G7h8¬AD÷${yesterdayKickoff}¬AC÷3¬CX÷Silver Strikers¬AF÷Civo Utd¬AG÷1¬AH÷0¬ER÷Round 19`,
+    ].join("~");
+    global.fetch = vi.fn(async (input: RequestInfo | URL) =>
+      new Response(String(input).includes("global.flashscore") ? tournamentFeed : "", { status: 200 }),
+    ) as unknown as typeof fetch;
+
+    const [matches] = await Promise.all([loadMalawiTodayScoreboard(), loadMalawiScoreboard()]);
+
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({ id: "A1b2C3d4", date: today, status: "live" });
+    expect(global.fetch).toHaveBeenCalledTimes(4);
+    expect(global.fetch).toHaveBeenCalledWith("https://global.flashscore.ninja/2/x/feed/t_1_120_8S59QGY1_2_en_1", expect.objectContaining({
+      headers: expect.objectContaining({ "x-geoip": "1" }),
+    }));
   });
 
   it("extracts scorer, side, minute, and penalty goal kind from event records", () => {

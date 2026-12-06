@@ -18,7 +18,7 @@ type MalawiRecord = {
   away: string;
   homeScore: number | null;
   awayScore: number | null;
-  status: "scheduled" | "live" | "finished";
+  status: "scheduled" | "live" | "finished" | "postponed";
 };
 
 type MalawiGoalRecord = {
@@ -57,7 +57,13 @@ function team(name: string, score: number | null): Team {
 }
 
 export function normalizeMalawiMatch(raw: MalawiRecord, goals: Goal[] = []): Match {
-  const status = raw.status === "live" ? "live" : raw.status === "finished" ? "finished" : "upcoming";
+  const status = raw.status === "live"
+    ? "live"
+    : raw.status === "finished"
+      ? "finished"
+      : raw.status === "postponed"
+        ? "postponed"
+        : "upcoming";
   return {
     id: `malawi-${raw.id}`,
     competition: MALAWI_COMPETITION,
@@ -66,8 +72,8 @@ export function normalizeMalawiMatch(raw: MalawiRecord, goals: Goal[] = []): Mat
     away: team(raw.away, raw.awayScore),
     status,
     rawState: raw.status,
-    statusDetail: status === "live" ? "Live" : status === "finished" ? "FT" : "Scheduled",
-    shortDetail: status === "live" ? "Live" : status === "finished" ? "FT" : raw.time,
+    statusDetail: status === "live" ? "Live" : status === "finished" ? "FT" : status === "postponed" ? "Postponed" : "Scheduled",
+    shortDetail: status === "live" ? "Live" : status === "finished" ? "FT" : status === "postponed" ? "Postponed" : raw.time,
     kickoff: raw.time,
     goals,
     isOvertime: false,
@@ -93,6 +99,13 @@ export function normalizeMalawiGoal(raw: MalawiGoalRecord, index: number): Goal 
 
 export async function fetchMalawiMatches(dateKey: string): Promise<Match[]> {
   const data = await fetchMalawiJson<{ matches?: MalawiRecord[] }>("/api/malawi/scoreboard");
+  return (data.matches || [])
+    .filter((match) => match.date.replaceAll("-", "") === dateKey)
+    .map((match) => normalizeMalawiMatch(match));
+}
+
+export async function fetchMalawiTodayMatches(dateKey: string): Promise<Match[]> {
+  const data = await fetchMalawiJson<{ matches?: MalawiRecord[] }>("/api/malawi/today");
   return (data.matches || [])
     .filter((match) => match.date.replaceAll("-", "") === dateKey)
     .map((match) => normalizeMalawiMatch(match));

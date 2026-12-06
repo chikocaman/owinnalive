@@ -3,11 +3,12 @@ import type { Express, Request, Response } from "express";
 const RESULTS_URL = "https://www.flashscore.com/football/malawi/super-league/results/";
 const FIXTURES_URL = "https://www.flashscore.com/football/malawi/super-league/fixtures/";
 const OVERVIEW_URL = "https://www.flashscore.com/football/malawi/super-league/";
-const LIVE_FEED_URL = "https://global.flashscore.ninja/401/x/feed/df_live_1_1";
+const TOURNAMENT_URL = "https://global.flashscore.ninja/2/x/feed/t_1_120_8S59QGY1_2_en_1";
 const EVENT_URL = "https://www.flashscore.com/1/x/feed/df_sui_1_";
 const MALAWI_OFFSET_MS = 2 * 60 * 60 * 1000;
 const CACHE_MS = 20_000;
 export const MALAWI_SCOREBOARD_CACHE_SECONDS = CACHE_MS / 1000;
+export const MALAWI_TODAY_CACHE_SECONDS = CACHE_MS / 1000;
 
 const FLASH_HEADERS = {
   Accept: "text/plain, text/html, */*",
@@ -15,7 +16,7 @@ const FLASH_HEADERS = {
   "x-fsign": "SW9D1eZo",
   Referer: "https://www.flashscore.com/",
 };
-const LIVE_FEED_HEADERS = {
+const TOURNAMENT_HEADERS = {
   ...FLASH_HEADERS,
   Accept: "text/plain,*/*;q=0.9",
   "Accept-Language": "en-US,en;q=0.9",
@@ -37,7 +38,7 @@ export type MalawiMatch = {
   away: string;
   homeScore: number | null;
   awayScore: number | null;
-  status: "scheduled" | "live" | "finished";
+  status: "scheduled" | "live" | "finished" | "postponed";
 };
 
 export type MalawiGoal = {
@@ -64,6 +65,10 @@ function readFields(record: string): FeedFields {
   }, {});
 }
 
+function statusPriority(status: MalawiMatch["status"]) {
+  return status === "scheduled" ? 0 : status === "live" ? 1 : 2;
+}
+
 export function parseMalawiMatchRecords(feed: string): MalawiMatch[] {
   const matches = new Map<string, MalawiMatch>();
   for (const record of Array.from(feed.matchAll(/AA÷([A-Za-z0-9]{8})¬([^~]*)/g))) {
@@ -72,7 +77,14 @@ export function parseMalawiMatchRecords(feed: string): MalawiMatch[] {
     const kickoffSeconds = Number(fields.AD);
     if (!fields.CX || !fields.AF || !Number.isFinite(kickoffSeconds)) continue;
     const localDate = new Date(kickoffSeconds * 1000 + MALAWI_OFFSET_MS);
-    const status = fields.AB === "3" ? "finished" : fields.AB === "2" ? "live" : "scheduled";
+    const statusCode = fields.AC ?? fields.AB;
+    const status = statusCode === "4"
+      ? "postponed"
+      : statusCode === "3"
+        ? "finished"
+        : statusCode === "2"
+          ? "live"
+          : "scheduled";
     const parsed: MalawiMatch = {
       id,
       kickoff: kickoffSeconds * 1000,
@@ -86,7 +98,7 @@ export function parseMalawiMatchRecords(feed: string): MalawiMatch[] {
       status,
     };
     const existing = matches.get(id);
-    if (!existing || parsed.status === "live" || parsed.status === "finished") matches.set(id, parsed);
+    if (!existing || statusPriority(parsed.status) >= statusPriority(existing.status)) matches.set(id, parsed);
   }
   return Array.from(matches.values());
 }
@@ -115,9 +127,16 @@ export function parseMalawiGoalEvents(feed: string): MalawiGoal[] {
 }
 
 let scoreboardCache: { expiresAt: number; data: MalawiMatch[] } | null = null;
+let todayScoreboardCache: { expiresAt: number; data: MalawiMatch[] } | null = null;
+let tournamentCache: { expiresAt: number; data: MalawiMatch[] } | null = null;
+let tournamentInFlight: Promise<MalawiMatch[]> | null = null;
 const eventsCache = new Map<string, { expiresAt: number; data: MalawiGoal[] }>();
 const EVENTS_CACHE_MS = 15_000;
 export const MALAWI_EVENTS_CACHE_SECONDS = EVENTS_CACHE_MS / 1000;
+
+function malawiDateKey(timestamp: number) {
+  return new Date(timestamp + MALAWI_OFFSET_MS).toISOString().slice(0, 10);
+}
 
 async function fetchText(url: string, headers = FLASH_HEADERS) {
   const controller = new AbortController();
@@ -131,15 +150,40 @@ async function fetchText(url: string, headers = FLASH_HEADERS) {
   }
 }
 
+async function loadTournamentMatches() {
+  if (tournamentCache && tournamentCache.expiresAt > Date.now()) return tournamentCache.data;
+  if (tournamentInFlight) return tournamentInFlight;
+  tournamentInFlight = fetchText(TOURNAMENT_URL, TOURNAMENT_HEADERS).then((feed) => {
+    const data = parseMalawiMatchRecords(feed);
+    tournamentCache = { expiresAt: Date.now() + CACHE_MS, data };
+    return data;
+  });
+  try {
+    return await tournamentInFlight;
+  } finally {
+    tournamentInFlight = null;
+  }
+}
+
+export async function loadMalawiTodayScoreboard() {
+  if (todayScoreboardCache && todayScoreboardCache.expiresAt > Date.now()) return todayScoreboardCache.data;
+  const today = malawiDateKey(Date.now());
+  const matches = (await loadTournamentMatches())
+    .filter((match) => match.date === today)
+    .sort((a, b) => a.kickoff - b.kickoff);
+  todayScoreboardCache = { expiresAt: Date.now() + CACHE_MS, data: matches };
+  return matches;
+}
+
 export async function loadMalawiScoreboard() {
   if (scoreboardCache && scoreboardCache.expiresAt > Date.now()) return scoreboardCache.data;
-  const [results, fixtures, overview, liveFeed] = await Promise.all([
+  const [results, fixtures, overview, tournament] = await Promise.all([
     fetchText(RESULTS_URL),
     fetchText(FIXTURES_URL),
     fetchText(OVERVIEW_URL),
-    fetchText(LIVE_FEED_URL, LIVE_FEED_HEADERS).catch((error: unknown) => {
-      console.warn("[malawi] live feed unavailable", error);
-      return "";
+    loadTournamentMatches().catch((error: unknown) => {
+      console.warn("[malawi] tournament feed unavailable", error);
+      return [];
     }),
   ]);
   const unique = new Map<string, MalawiMatch>();
@@ -147,10 +191,10 @@ export async function loadMalawiScoreboard() {
     ...parseMalawiMatchRecords(results),
     ...parseMalawiMatchRecords(fixtures),
     ...parseMalawiMatchRecords(overview),
-    ...parseMalawiMatchRecords(liveFeed),
+    ...tournament,
   ].forEach((match) => {
     const existing = unique.get(match.id);
-    if (!existing || match.status === "live" || match.status === "finished") unique.set(match.id, match);
+    if (!existing || statusPriority(match.status) >= statusPriority(existing.status)) unique.set(match.id, match);
   });
   const data = Array.from(unique.values()).sort((a, b) => a.kickoff - b.kickoff);
   scoreboardCache = { expiresAt: Date.now() + CACHE_MS, data };
@@ -167,6 +211,17 @@ export async function loadMalawiEvents(matchId: string) {
 }
 
 export function registerMalawiRoutes(app: Express) {
+  app.get("/api/malawi/today", async (_req: Request, res: Response) => {
+    try {
+      const matches = await loadMalawiTodayScoreboard();
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      res.json({ source: "flashscore-malawi-super-league", fetchedAt: Date.now(), matches });
+    } catch (error) {
+      console.error("[malawi] today scoreboard failed", error);
+      res.status(502).json({ error: "Malawi live fixtures are temporarily unavailable" });
+    }
+  });
+
   app.get("/api/malawi/scoreboard", async (_req: Request, res: Response) => {
     try {
       const matches = await loadMalawiScoreboard();
