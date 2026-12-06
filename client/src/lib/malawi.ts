@@ -31,7 +31,7 @@ type MalawiGoalRecord = {
 
 async function fetchMalawiJson<T>(path: string): Promise<T> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 6_000);
+  const timer = window.setTimeout(() => controller.abort(), 10_000);
   try {
     const response = await fetch(path, { cache: "no-store", signal: controller.signal });
     if (!response.ok) throw new Error(`Malawi source unavailable (${response.status})`);

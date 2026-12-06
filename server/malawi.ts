@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 
 const RESULTS_URL = "https://www.flashscore.com/football/malawi/super-league/results/";
 const FIXTURES_URL = "https://www.flashscore.com/football/malawi/super-league/fixtures/";
+const LIVE_URL = "https://www.flashscore.com/football/malawi/super-league/";
 const EVENT_URL = "https://www.flashscore.com/1/x/feed/df_sui_1_";
 const MALAWI_OFFSET_MS = 2 * 60 * 60 * 1000;
 const CACHE_MS = 20_000;
@@ -121,9 +122,9 @@ async function fetchText(url: string) {
 
 export async function loadMalawiScoreboard() {
   if (scoreboardCache && scoreboardCache.expiresAt > Date.now()) return scoreboardCache.data;
-  const [results, fixtures] = await Promise.all([fetchText(RESULTS_URL), fetchText(FIXTURES_URL)]);
+  const [results, fixtures, live] = await Promise.all([fetchText(RESULTS_URL), fetchText(FIXTURES_URL), fetchText(LIVE_URL)]);
   const unique = new Map<string, MalawiMatch>();
-  [...parseMalawiMatchRecords(results), ...parseMalawiMatchRecords(fixtures)].forEach((match) => {
+  [...parseMalawiMatchRecords(results), ...parseMalawiMatchRecords(fixtures), ...parseMalawiMatchRecords(live)].forEach((match) => {
     const existing = unique.get(match.id);
     if (!existing || match.status === "live" || match.status === "finished") unique.set(match.id, match);
   });
