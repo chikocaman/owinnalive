@@ -8,7 +8,7 @@ import { DEFAULT_COMPETITIONS, DEFAULT_SETTINGS, SCORE_REFRESH_INTERVAL_MS, STOR
 import { catDateKey, getDirectory, loadMatches } from "@/lib/espn";
 import type { AppSettings, Competition, DataState, Match } from "@/lib/types";
 import { parsePersistedView } from "@/lib/view-state";
-import { canStartRefresh } from "@/lib/refresh-coordination";
+import { canStartRefresh, mergePartialMatches } from "@/lib/refresh-coordination";
 
 function readView() {
   return parsePersistedView(localStorage.getItem(STORAGE.view)).dateKey || catDateKey(new Date());
@@ -108,7 +108,17 @@ export function useFootyScores() {
         // matches that haven't changed instead of re-fetching every live
         // match's detail on every 15s tick (see alreadyFullyEnriched in espn.ts).
         const result = await Promise.race([
-          loadMatches(selectedCompetitions, dateKey, matchesRef.current),
+          loadMatches(selectedCompetitions, dateKey, matchesRef.current, (partial) => {
+            if (requestId !== refreshRequestRef.current || !partial.matches.length) return;
+            setData((previous) => ({
+              ...previous,
+              matches: mergePartialMatches(previous.matches, partial.matches),
+              isLoading: false,
+              isRefreshing: true,
+              error: null,
+              lastUpdated: Date.now(),
+            }));
+          }),
           new Promise<{ matches: Match[]; errors: string[] }>((resolve) =>
             window.setTimeout(() => resolve({ matches: [], errors: ["Score sources timed out"] }), 20_000),
           ),

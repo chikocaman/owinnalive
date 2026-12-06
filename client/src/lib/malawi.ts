@@ -26,7 +26,7 @@ type MalawiGoalRecord = {
   team: "home" | "away";
   minute: string;
   player: string;
-  kind: "goal" | "penalty";
+  kind: Goal["type"];
 };
 
 async function fetchMalawiJson<T>(path: string): Promise<T> {
@@ -72,9 +72,9 @@ export function normalizeMalawiMatch(raw: MalawiRecord, goals: Goal[] = []): Mat
     goals,
     isOvertime: false,
     provenance: {
-      scoreboard: "espn-live",
-      summary: goals.length ? "espn-live" : "unavailable",
-      competition: "official",
+      scoreboard: "malawi-live",
+      summary: goals.length ? "malawi-live" : "unavailable",
+      competition: "malawi-live",
       logo: MALAWI_TEAM_LOGOS[raw.home.trim().toLowerCase()] || MALAWI_TEAM_LOGOS[raw.away.trim().toLowerCase()] ? "official" : "initials",
       fetchedAt: Date.now(),
     },

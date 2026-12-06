@@ -33,8 +33,16 @@ export type MalawiGoal = {
   team: "home" | "away";
   minute: string;
   player: string;
-  kind: "goal" | "penalty";
+  kind: "goal" | "penalty" | "own-goal";
 };
+
+function goalKind(value: string): MalawiGoal["kind"] | undefined {
+  const normalized = value.toLowerCase().replace(/[-_]/g, " ");
+  if (/\b(missed|saved|failed|wide|off target|no goal)\b/.test(normalized)) return undefined;
+  if (/\bown\s+goal\b/.test(normalized) || normalized.trim() === "og") return "own-goal";
+  if (/\bpenalty\b/.test(normalized)) return "penalty";
+  return /\bgoal\b/.test(normalized) ? "goal" : undefined;
+}
 
 function readFields(record: string): FeedFields {
   return record.split("¬").reduce<FeedFields>((fields, segment) => {
@@ -85,10 +93,10 @@ export function parseMalawiGoalEvents(feed: string): MalawiGoal[] {
     if (key === "III") {
       complete();
       active = { id: value };
-    } else if (active && key === "IA") active.team = value === "1" ? "home" : "away";
+    } else if (active && key === "IA") active.team = value === "1" ? "home" : value === "2" ? "away" : undefined;
     else if (active && key === "IB") active.minute = value.replace(/['’]/g, "");
     else if (active && key === "IF") active.player = value.trim();
-    else if (active && key === "IK") active.kind = /penalty/i.test(value) ? "penalty" : value === "Goal" ? "goal" : undefined;
+    else if (active && key === "IK") active.kind = goalKind(value);
   }
   complete();
   return goals;

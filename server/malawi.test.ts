@@ -20,11 +20,14 @@ describe("Malawi Super League source parser", () => {
       "III÷goal-1¬IA÷1¬IB÷37'¬IF÷John Banda¬IK÷Goal",
       "III÷goal-2¬IA÷2¬IB÷83'¬IF÷Lina Phiri¬IK÷Goal",
       "III÷goal-3¬IA÷1¬IB÷90'¬IF÷Peter Mbewe¬IK÷Penalty",
+      "III÷goal-4¬IA÷2¬IB÷90+2'¬IF÷Mary Chisale¬IK÷Own Goal",
+      "III÷missed-penalty¬IA÷1¬IB÷90'¬IF÷Peter Mbewe¬IK÷Missed Penalty",
     ].join("~");
     expect(parseMalawiGoalEvents(feed)).toEqual([
       { id: "goal-1", team: "home", minute: "37", player: "John Banda", kind: "goal" },
       { id: "goal-2", team: "away", minute: "83", player: "Lina Phiri", kind: "goal" },
       { id: "goal-3", team: "home", minute: "90", player: "Peter Mbewe", kind: "penalty" },
+      { id: "goal-4", team: "away", minute: "90+2", player: "Mary Chisale", kind: "own-goal" },
     ]);
   });
 });
