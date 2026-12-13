@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadMalawiScoreboard, loadMalawiTodayScoreboard, parseMalawiGoalEvents, parseMalawiMatchRecords } from "./malawi";
 
 const originalFetch = global.fetch;
 let mockedNow = Date.now();
+let loadMalawiScoreboard: typeof import("./malawi").loadMalawiScoreboard;
+let loadMalawiTodayScoreboard: typeof import("./malawi").loadMalawiTodayScoreboard;
+let parseMalawiGoalEvents: typeof import("./malawi").parseMalawiGoalEvents;
+let parseMalawiMatchRecords: typeof import("./malawi").parseMalawiMatchRecords;
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  ({ loadMalawiScoreboard, loadMalawiTodayScoreboard, parseMalawiGoalEvents, parseMalawiMatchRecords } = await import("./malawi"));
   mockedNow += 30_000;
   vi.spyOn(Date, "now").mockReturnValue(mockedNow);
 });

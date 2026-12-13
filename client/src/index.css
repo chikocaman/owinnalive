@@ -239,7 +239,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid color-mix(in srgb
 .app-page { min-height: 100dvh; }
 .masthead__tools { min-width: 0; }
 .masthead__tools > .match-filters { flex: 0 1 auto; }
-.match-filters--compact { min-width: 220px; padding: 0; border: 0; background: transparent; }
+.match-filters--compact { min-width: 220px; padding: 0; border: 0; background: transparent; transition: flex-basis .2s ease; }
 .match-filters--compact .match-search { width: min(290px, 28vw); min-width: 190px; height: 32px; border-color: rgba(255,255,255,.2); background: rgba(255,255,255,.1); color: rgba(255,255,255,.78); }
 .match-filters--compact .match-search:focus-within { border-color: var(--coral); background: #fffdf9; color: var(--navy); box-shadow: 3px 3px 0 rgba(245,82,61,.2); }
 .match-filters--compact .match-search input { color: #fffdf9; }
@@ -248,6 +248,7 @@ button:focus-visible, input:focus-visible { outline: 3px solid color-mix(in srgb
 .match-filters--compact .match-search:focus-within input::placeholder { color: #83908a; }
 .match-filters--compact .match-search__suggestions { top: calc(100% + 10px); }
 .match-filters--compact .match-search--expanded { width: 100%; }
+.match-filters--compact.match-filters--search-expanded { flex: 1 1 360px; }
 .workspace { display: block; width: min(1440px, calc(100% - 48px)); margin-top: 0; }
 .match-workspace { width: 100%; }
 .match-command-bar { grid-template-columns: minmax(0, 1fr) auto; margin-top: 0; top: 68px; border-top: 2px solid var(--navy); }
@@ -269,6 +270,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid color-mix(in srgb
   .masthead__tools { flex: 1; justify-content: flex-end; gap: 5px; }
   .masthead__tools > .match-filters { min-width: 0; flex: 1; }
   .match-filters--compact .match-search { width: 100%; min-width: 0; height: 32px; }
+  .match-filters--compact .match-search--expanded { position: fixed; z-index: 60; top: 11px; left: 8px; width: min(280px, calc(100vw - 16px)); min-width: 0; height: 36px; border-color: var(--coral); background: #fffdf9; color: var(--navy); box-shadow: 3px 3px 0 rgba(245,82,61,.2); }
+  .match-filters--compact .match-search--expanded input { color: var(--ink); }
+  .match-filters--compact .match-search--expanded input::placeholder { color: #83908a; }
   .match-filters--compact .match-search input { font-size: 10px; }
   .header-button { width: 32px !important; height: 32px !important; }
   .settings-button { width: 32px !important; height: 32px !important; padding: 0 !important; }

@@ -19,7 +19,8 @@ export const STORAGE = {
 } as const;
 
 export const DIRECTORY_TTL_MS = 24 * 60 * 60 * 1000;
-export const SCORE_REFRESH_INTERVAL_MS = 15_000;
+export const SCORE_REFRESH_INTERVAL_MS = 10_000;
+export const LIVE_REFRESH_INTERVAL_MS = 10_000;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   prefix: "$",

@@ -9,12 +9,13 @@ afterEach(() => {
 });
 
 describe("netlify malawi function", () => {
-  it("is configured for both the scoreboard and events paths", () => {
-    expect(config.path).toEqual(["/api/malawi/scoreboard", "/api/malawi/events/*"]);
+  it("is configured for the today, scoreboard, and events paths", () => {
+    expect(config.path).toEqual(["/api/malawi/today", "/api/malawi/scoreboard", "/api/malawi/events/*"]);
   });
 
   it("serves the scoreboard with a durable cache header", async () => {
-    global.fetch = vi.fn(async () => new Response("", { status: 200 })) as unknown as typeof fetch;
+    const feed = "AA÷A1b2C3d4¬AD÷1780000000¬AB÷1¬CX÷Big Bullets¬AF÷Silver Strikers¬AG÷¬AH÷¬ER÷Round 1";
+    global.fetch = vi.fn(async () => new Response(feed, { status: 200 })) as unknown as typeof fetch;
     const req = new Request("https://footyscores.example/api/malawi/scoreboard");
     const res = await malawiFunction(req, {} as never);
     expect(res.status).toBe(200);

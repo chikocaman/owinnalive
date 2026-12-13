@@ -15,7 +15,7 @@ function json(body: unknown, status: number, durableTtlSeconds?: number) {
     // actual short-lived caching so repeated polls (and other visitors)
     // reuse one Flashscore fetch instead of each re-scraping it.
     headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
-    headers["Netlify-CDN-Cache-Control"] = `public, s-maxage=${durableTtlSeconds}, stale-while-revalidate=${durableTtlSeconds * 4}, durable`;
+    headers["Netlify-CDN-Cache-Control"] = `public, s-maxage=${durableTtlSeconds}, stale-while-revalidate=${durableTtlSeconds}, durable`;
   } else {
     headers["Cache-Control"] = "no-store";
   }

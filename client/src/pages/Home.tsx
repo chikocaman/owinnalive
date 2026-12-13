@@ -132,7 +132,7 @@ export default function Home() {
             <Button variant="ghost" className="header-button" onClick={() => void scoreDesk.refresh(true)} disabled={scoreDesk.data.isRefreshing} aria-label="Refresh scores">
               <RefreshCw size={16} className={scoreDesk.data.isRefreshing ? "spin" : ""} /> <span className="header-button__label">Refresh</span>
             </Button>
-            <Link href="/my-desk" className="header-button" asChild><Button variant="ghost" aria-label="Open My Desk"><span className="header-button__label">My Desk</span></Button></Link>
+            <Link href="/my-desk" asChild><Button variant="ghost" className="header-button" aria-label="Open My Desk"><span className="header-button__label">My Desk</span></Button></Link>
             <Button className="settings-button" onClick={() => setSettingsOpen(true)}><Settings2 size={16} /> <span className="settings-button__label">Settings</span></Button>
           </div>
         </div>

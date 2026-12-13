@@ -41,6 +41,6 @@ describe("reliability helpers", () => {
     expect(competitionMarkPresentation(competition).showImage).toBe(true);
     expect(competitionMarkPresentation(competition, true)).toMatchObject({ showImage: false, initials: "WA" });
     expect(competitionMarkPresentation({ ...competition, logo: undefined }).showImage).toBe(false);
-    expect(SCORE_REFRESH_INTERVAL_MS).toBe(15_000);
+    expect(SCORE_REFRESH_INTERVAL_MS).toBe(10_000);
   });
 });

@@ -420,6 +420,20 @@ function penaltiesFrom(raw: UnknownRecord, home: Team, away: Team) {
   return pair ? { home: Number(pair[1]), away: Number(pair[2]) } : undefined;
 }
 
+/** The scoreboard already lists scorers, so they can show before the slower match summary arrives. */
+export function goalsFromScoreboard(raw: UnknownRecord, home: Team): Goal[] {
+  const details: UnknownRecord[] = raw.competitions?.[0]?.details || [];
+  return details
+    .filter((play) => play.scoringPlay && !play.shootout)
+    .map((play, index) => ({
+      id: `scoreboard-${str(raw.id)}-${index}`,
+      minute: minuteFrom(play),
+      scorer: str(play.athletesInvolved?.[0]?.displayName) || "Unknown",
+      side: str(play.team?.id) === home.id ? "home" : "away",
+      type: play.ownGoal ? "own-goal" : play.penaltyKick ? "penalty" : "goal",
+    } satisfies Goal));
+}
+
 export function normalizeMatch(raw: UnknownRecord, competition: Competition, summary?: UnknownRecord): Match {
   const resolvedCompetition = competitionForEvent(competition, raw, summary);
   const { home: homeRaw, away: awayRaw } = getCompetitors(raw);
@@ -435,6 +449,7 @@ export function normalizeMatch(raw: UnknownRecord, competition: Competition, sum
   const status = statusFrom(raw);
   const statusDetail = str(type.detail || type.shortDetail || "Scheduled");
   const directSummaryLogo = logoFromPayload(summary?.header?.competitions?.[0] || {});
+  const summaryGoals = normalizeGoals(Array.isArray(plays) ? plays : [], home, away, status === "finished");
   return {
     id: str(raw.id),
     competition: resolvedCompetition,
@@ -448,7 +463,7 @@ export function normalizeMatch(raw: UnknownRecord, competition: Competition, sum
     kickoff: catTime(str(raw.date)),
     clock: str(raw.status?.displayClock || raw.status?.clock?.displayValue) || undefined,
     period: Number(raw.status?.period || raw.status?.period?.number) || undefined,
-    goals: normalizeGoals(Array.isArray(plays) ? plays : [], home, away, status === "finished"),
+    goals: summaryGoals.length ? summaryGoals : goalsFromScoreboard(raw, home),
     venue: str(summary?.gameInfo?.venue?.fullName || raw.competitions?.[0]?.venue?.fullName) || undefined,
     isOvertime: /aet|extra time|after extra/i.test(statusDetail),
     penalties: penaltiesFrom(source, home, away),
@@ -556,47 +571,92 @@ export async function loadMatches(competitions: Competition[], dateKey: string, 
   const previousById = new Map(previousMatches.map((match) => [match.id, match]));
   const malawiCompetitions = competitions.filter((competition) => competition.slug === MALAWI_SLUG);
   const espnCompetitions = competitions.filter((competition) => competition.slug !== MALAWI_SLUG);
-  const rawMatches: UnknownRecord[] = [];
   const normalizedById = new Map<string, Match>();
   const malawiMatchesById = new Map<string, Match>();
   const errors: string[] = [];
   const emitPartial = () => onPartial?.({ matches: Array.from(normalizedById.values()), errors: [...errors] });
-  const addMalawiMatch = (match: Match) => {
+  const liveFeedIds = new Set<string>();
+  const addMalawiMatch = (match: Match, fromLiveFeed = false) => {
+    // The fast "today" feed is the freshest; a slower full scoreboard must not overwrite it.
+    if (!fromLiveFeed && liveFeedIds.has(match.id)) return;
+    if (fromLiveFeed) liveFeedIds.add(match.id);
     const previous = malawiMatchesById.get(match.id);
     const statusPriority = (status: Match["status"]) => status === "upcoming" ? 0 : status === "live" ? 1 : status === "finished" ? 2 : 3;
-    const preferred = previous && statusPriority(previous.status) > statusPriority(match.status) ? previous : match;
+    const preferred = fromLiveFeed
+      ? match
+      : previous && statusPriority(previous.status) > statusPriority(match.status)
+        ? previous
+        : match;
     const other = preferred === match ? previous : match;
     const merged = other ? {
       ...preferred,
       home: { ...preferred.home, score: preferred.home.score ?? other.home.score },
       away: { ...preferred.away, score: preferred.away.score ?? other.away.score },
       goals: preferred.goals.length ? preferred.goals : other.goals,
+      provenance: preferred.goals.length ? preferred.provenance : other.provenance,
     } : preferred;
     malawiMatchesById.set(match.id, merged);
     normalizedById.set(match.id, merged);
   };
-  const loadEspnCompetition = async (competition: Competition) => {
-    try {
-      const dateKeys = [offsetDateKey(dateKey, -1), dateKey];
-      const batches = await Promise.allSettled(dateKeys.map((key) => fetchScoreboard(competition, key)));
-      const events = mergeScoreboardBatches(batches);
-      events.forEach((raw) => {
-        const rawDate = str(raw.date);
-        if (rawDate && catDateKey(rawDate) !== dateKey) return;
-        rawMatches.push(raw);
-        const match = normalizeMatch(raw, competition);
-        normalizedById.set(match.id, match);
-      });
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : "A competition could not be loaded.");
+  // Fetch scorers as soon as a Malawi score arrives, without waiting for other leagues.
+  const goalRequests = new Map<string, Promise<void>>();
+  const loadMalawiGoals = () => Promise.all(Array.from(malawiMatchesById.values()).map((match) => {
+    if (match.status !== "live" && match.status !== "finished") return undefined;
+    const key = `${match.id}:${match.home.score}-${match.away.score}`;
+    let request = goalRequests.get(key);
+    if (!request) {
+      const previous = previousById.get(match.id);
+      const reuse = alreadyFullyEnriched(previous, match);
+      request = (reuse ? Promise.resolve(previous!.goals) : fetchMalawiGoals(match.id))
+        .then((goals) => {
+          const current = malawiMatchesById.get(match.id)!;
+          const updated: Match = {
+            ...current,
+            goals,
+            provenance: reuse ? previous!.provenance : {
+              scoreboard: "malawi-live",
+              summary: "malawi-live",
+              competition: "malawi-live",
+              logo: "initials",
+              fetchedAt: Date.now(),
+            },
+          };
+          malawiMatchesById.set(match.id, updated);
+          normalizedById.set(match.id, updated);
+          emitPartial();
+        })
+        .catch(() => undefined); // keep the score; the next poll retries
+      goalRequests.set(key, request);
     }
-    emitPartial();
+    return request;
+  }));
+  const loadEspnCompetition = async (competition: Competition) => {
+    const applyEnriched = (match: Match) => {
+      normalizedById.set(match.id, match);
+      emitPartial();
+    };
+    // Handle each date as soon as it arrives instead of waiting for both.
+    const batches = await Promise.allSettled([dateKey, offsetDateKey(dateKey, -1)].map(async (key) => {
+      const events = (await fetchScoreboard(competition, key)).filter((raw) => {
+        const rawDate = str(raw.date);
+        return !normalizedById.has(str(raw.id)) && (!rawDate || catDateKey(rawDate) === dateKey);
+      });
+      if (!events.length) return;
+      const found = events.map((raw) => normalizeMatch(raw, competition));
+      found.forEach((match) => normalizedById.set(match.id, match));
+      const enrichment = enrichMatches(found, events, previousById, applyEnriched);
+      emitPartial();
+      await enrichment;
+    }));
+    if (batches.every((batch) => batch.status === "rejected")) errors.push(`${competition.name} could not be loaded.`);
   };
   const loadMalawi = async () => {
     if (!malawiCompetitions.length) return;
     try {
       const matches = await fetchMalawiMatches(dateKey);
-      matches.forEach(addMalawiMatch);
+      matches.forEach((match) => addMalawiMatch(match));
+      emitPartial();
+      await loadMalawiGoals();
     } catch (error) {
       errors.push(error instanceof Error ? `Malawi Super League: ${error.message}` : "Malawi Super League could not be loaded.");
     }
@@ -606,8 +666,9 @@ export async function loadMatches(competitions: Competition[], dateKey: string, 
     if (!malawiCompetitions.length || dateKey !== catDateKey(new Date())) return;
     try {
       const matches = await fetchMalawiTodayMatches(dateKey);
-      matches.forEach(addMalawiMatch);
+      matches.forEach((match) => addMalawiMatch(match, true));
       emitPartial();
+      await loadMalawiGoals();
     } catch (error) {
       console.warn("[malawi] fast live fixtures unavailable; waiting for the full scoreboard", error);
     }
@@ -617,45 +678,5 @@ export async function loadMatches(competitions: Competition[], dateKey: string, 
     loadMalawi(),
     ...espnCompetitions.map(loadEspnCompetition),
   ]);
-  const matches = await enrichMatches(
-    Array.from(normalizedById.values()),
-    rawMatches,
-    previousById,
-    (match) => {
-      normalizedById.set(match.id, match);
-      emitPartial();
-    },
-  );
-  const enrichedMalawi = await Promise.all(Array.from(malawiMatchesById.values()).map(async (match) => {
-    if (match.status !== "live" && match.status !== "finished") return match;
-    const previous = previousById.get(match.id);
-    if (alreadyFullyEnriched(previous, match)) {
-      const reusedMatch = { ...match, goals: previous!.goals, provenance: previous!.provenance };
-      addMalawiMatch(reusedMatch);
-      emitPartial();
-      return reusedMatch;
-    }
-    try {
-      const enrichedMatch = {
-        ...match,
-        goals: await fetchMalawiGoals(match.id),
-        provenance: {
-          scoreboard: "malawi-live" as const,
-          summary: "malawi-live" as const,
-          competition: "malawi-live" as const,
-          logo: "initials" as const,
-          fetchedAt: Date.now(),
-        },
-      };
-      addMalawiMatch(enrichedMatch);
-      emitPartial();
-      return enrichedMatch;
-    } catch {
-      return match;
-    }
-  }));
-  const completeMatches = new Map(matches.map((match) => [match.id, match]));
-  enrichedMalawi.forEach((match) => completeMatches.set(match.id, match));
-  normalizedById.forEach((match, id) => completeMatches.set(id, match));
-  return { matches: Array.from(completeMatches.values()), errors };
+  return { matches: Array.from(normalizedById.values()), errors };
 }

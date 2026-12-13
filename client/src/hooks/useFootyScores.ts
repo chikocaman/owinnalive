@@ -4,14 +4,28 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_COMPETITIONS, DEFAULT_SETTINGS, SCORE_REFRESH_INTERVAL_MS, STORAGE } from "@/lib/constants";
+import {
+  DEFAULT_COMPETITIONS,
+  DEFAULT_SETTINGS,
+  LIVE_REFRESH_INTERVAL_MS,
+  SCORE_REFRESH_INTERVAL_MS,
+  STORAGE,
+} from "@/lib/constants";
 import { catDateKey, getDirectory, loadMatches } from "@/lib/espn";
 import type { AppSettings, Competition, DataState, Match } from "@/lib/types";
 import { parsePersistedView } from "@/lib/view-state";
 import { canStartRefresh, mergeMatchSnapshots, orderMatchesForDisplay, readMatchCache, writeMatchCache } from "@/lib/refresh-coordination";
 
 function readView() {
-  return parsePersistedView(localStorage.getItem(STORAGE.view)).dateKey || catDateKey(new Date());
+  const today = catDateKey(new Date());
+  try {
+    const raw = localStorage.getItem(STORAGE.view);
+    // Keep a chosen date only on the day it was chosen; a new day opens on today.
+    if (JSON.parse(raw || "null")?.savedOn === today) return parsePersistedView(raw).dateKey || today;
+  } catch {
+    // Fall through to today.
+  }
+  return today;
 }
 
 function readSettings(): AppSettings {
@@ -51,7 +65,7 @@ export function useFootyScores() {
     }
   });
   const refreshRequestRef = useRef(0);
-  const refreshInFlightRef = useRef(false);
+  const refreshInFlightRef = useRef<string | null>(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE.settings, JSON.stringify(settings));
@@ -59,25 +73,30 @@ export function useFootyScores() {
 
   useEffect(() => {
     const previous = parsePersistedView(localStorage.getItem(STORAGE.view));
-    localStorage.setItem(STORAGE.view, JSON.stringify({ ...previous, dateKey }));
+    localStorage.setItem(STORAGE.view, JSON.stringify({ ...previous, dateKey, savedOn: catDateKey(new Date()) }));
   }, [dateKey]);
 
   useEffect(() => {
     let current = true;
     setDirectoryLoading(true);
-    getDirectory()
-      .then((competitions) => {
-        if (!current) return;
-        setDirectory(competitions);
-        setDirectoryError(null);
-      })
-      .catch(() => {
-        if (!current) return;
-        setDirectoryError("Competition search is temporarily unavailable. Your selected leagues can still load.");
-      })
-      .finally(() => current && setDirectoryLoading(false));
+    // Without a cached directory this is hundreds of requests, so let scores load first.
+    const delay = localStorage.getItem(STORAGE.directory) ? 0 : 3_000;
+    const timer = window.setTimeout(() => {
+      getDirectory()
+        .then((competitions) => {
+          if (!current) return;
+          setDirectory(competitions);
+          setDirectoryError(null);
+        })
+        .catch(() => {
+          if (!current) return;
+          setDirectoryError("Competition search is temporarily unavailable. Your selected leagues can still load.");
+        })
+        .finally(() => current && setDirectoryLoading(false));
+    }, delay);
     return () => {
       current = false;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -103,18 +122,21 @@ export function useFootyScores() {
 
   const refresh = useCallback(
     async (refreshing = false) => {
-      // Never let the 15-second poll invalidate a slower but valid score load.
-      // A completed request schedules the next poll naturally; manual refreshes
-      // also become no-ops while the current source request is still active.
-      if (!canStartRefresh(refreshInFlightRef.current)) return;
-      refreshInFlightRef.current = true;
+      // Only skip if this same view is already loading; a new date or league starts at once.
+      const viewKey = `${dateKey}|${selectedCompetitions.map((competition) => competition.slug).join("|")}`;
+      if (!canStartRefresh(refreshInFlightRef.current === viewKey)) return;
+      refreshInFlightRef.current = viewKey;
       const requestId = ++refreshRequestRef.current;
       if (!selectedCompetitions.length) {
         setData({ matches: [], isLoading: false, isRefreshing: false, error: null, lastUpdated: Date.now() });
-        refreshInFlightRef.current = false;
+        refreshInFlightRef.current = null;
         return;
       }
-      setData((previous) => ({ ...previous, isLoading: !refreshing, isRefreshing: refreshing, error: null }));
+      // Keep saved scores and scorers on screen while fresh ones load.
+      setData((previous) => {
+        const kept = mergeMatchSnapshots([], previous.matches, dateKey, settings.selectedSlugs);
+        return { ...previous, matches: kept, isLoading: !kept.length, isRefreshing: kept.length > 0 || refreshing, error: null };
+      });
       const loadingWatchdog = window.setTimeout(() => {
         if (requestId !== refreshRequestRef.current) return;
         setData((previous) => ({
@@ -127,8 +149,7 @@ export function useFootyScores() {
       }, 16_000);
       try {
         // Passing the previous poll's matches lets score enrichment skip
-        // matches that haven't changed instead of re-fetching every live
-        // match's detail on every 15s tick (see alreadyFullyEnriched in espn.ts).
+        // matches that haven't changed (see alreadyFullyEnriched in espn.ts).
         const result = await Promise.race([
           loadMatches(selectedCompetitions, dateKey, matchesRef.current, (partial) => {
             if (requestId !== refreshRequestRef.current || !partial.matches.length) return;
@@ -166,7 +187,7 @@ export function useFootyScores() {
         if (requestId !== refreshRequestRef.current) return;
         setData((previous) => ({ ...previous, isLoading: false, isRefreshing: false, error: "Scores could not be loaded right now. Please try Refresh." }));
       } finally {
-        refreshInFlightRef.current = false;
+        if (requestId === refreshRequestRef.current) refreshInFlightRef.current = null;
       }
     },
     [dateKey, selectedSlugsKey, selectedCompetitions],
@@ -176,17 +197,19 @@ export function useFootyScores() {
     void refresh(false);
   }, [refresh]);
 
+  const hasLiveMatch = data.matches.some((match) => match.status === "live");
+
   useEffect(() => {
     const refreshIfVisible = () => {
       if (document.visibilityState === "visible") void refresh(true);
     };
-    const interval = window.setInterval(refreshIfVisible, SCORE_REFRESH_INTERVAL_MS);
+    const interval = window.setInterval(refreshIfVisible, hasLiveMatch ? LIVE_REFRESH_INTERVAL_MS : SCORE_REFRESH_INTERVAL_MS);
     document.addEventListener("visibilitychange", refreshIfVisible);
     return () => {
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", refreshIfVisible);
     };
-  }, [refresh]);
+  }, [refresh, hasLiveMatch]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => setSettings((previous) => ({ ...previous, ...patch })), []);
   const toggleCompetition = useCallback((slug: string) => {
